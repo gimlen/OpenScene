@@ -531,7 +531,7 @@ try {
     [void]$md.Add('')
     foreach ($note in $summary.notes) { [void]$md.Add('- ' + $note) }
     foreach ($stage in $stages) { if ($stage['note']) { [void]$md.Add('- **' + $stage['name'] + ':** ' + $stage['note']) } }
-    Set-Content -LiteralPath (Join-Path $runDir 'summary.md') -Value $md -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $runDir 'summary.md') -Value @($md) -Encoding UTF8
     Write-RunnerTrace 'summary_markdown_written=true'
 }
 catch {

@@ -63,3 +63,9 @@ Cleanup never leaves artifacts/validation, never follows a run outside that dire
 - Full deliberately skips Windows supervisor compilation and package-verification postbuild. Use CI or the explicit supervisor switch for those gates.
 - The runner does not yet automate a full interactive desktop screenshot journey. UI interaction/screenshot smoke is a separate next slice; do not treat legacy CUA harness files as current product coverage without revalidating their runtime assumptions.
 - Logs intentionally avoid dumping the process environment or credentials. Review an evidence ZIP before sharing it; do not add private source media, tokens, or provider payloads.
+
+## Runner diagnostics
+
+Each run also writes `runner-trace.log` with stage-dispatch, product-integration path-validation, temp-directory, and report-finalization markers. Stage logs are created before their process starts and include the executable, arguments, exit code, and timestamps. Unexpected orchestration exceptions are captured in `runner-orchestration.error.log` and recorded as a failed stage before report generation. The runner reports missing FFmpeg environment variables by name and reason without echoing their values.
+
+When a run stops unexpectedly, inspect `runner-trace.log`, `runner-orchestration.error.log`, and the last stage log before retrying. Do not delete the run directory until its diagnostics have been reviewed.

@@ -37,27 +37,60 @@ function Add-Result([string]$Name, [string]$Status, [int]$Code, [double]$Seconds
     if ($Note) { Write-Host ('  ' + $Note) }
 }
 
+
+function Write-RunnerTrace([string]$Message) {
+    $line = "[{0}] {1}" -f [DateTime]::UtcNow.ToString('o'), $Message
+    try {
+        Add-Content -LiteralPath (Join-Path $runDir 'runner-trace.log') -Value $line -Encoding UTF8
+    }
+    catch {
+        Write-Host ('RUNNER_TRACE_WRITE_FAILED=' + $_.Exception.Message)
+    }
+}
+
 function Invoke-Step([string]$Name, [string]$Executable, [string[]]$Arguments, [string]$LogName, [string]$Note = '') {
     $watch = [Diagnostics.Stopwatch]::StartNew()
+    $logPath = Join-Path $runDir $LogName
     $output = @()
     $code = 127
+    $stepStarted = [DateTime]::UtcNow
+    @(
+        "Stage: $Name",
+        "Executable: $Executable",
+        "StartedAtUtc: $($stepStarted.ToString('o'))",
+        "Arguments: $($Arguments -join ' ')",
+        ''
+    ) | Set-Content -LiteralPath $logPath -Encoding UTF8
+    Write-RunnerTrace "stage_start name='$Name' executable='$Executable'"
+
     try {
         $output = @(& $Executable @Arguments 2>&1 | ForEach-Object { $_.ToString() })
         $code = $LASTEXITCODE
         if ($null -eq $code) { $code = 0 }
     }
     catch {
-        $output += $_.Exception.Message
+        $output += ("PowerShell invocation exception: " + $_.Exception.Message)
+        $output += ($_ | Format-List * -Force | Out-String)
         $code = 127
     }
     finally { $watch.Stop() }
 
-    $output | Set-Content -LiteralPath (Join-Path $runDir $LogName) -Encoding UTF8
+    if ($output.Count -gt 0) {
+        $output | Add-Content -LiteralPath $logPath -Encoding UTF8
+    }
+    @(
+        '',
+        "ExitCode: $code",
+        "DurationSeconds: $([Math]::Round($watch.Elapsed.TotalSeconds, 2))",
+        "FinishedAtUtc: $([DateTime]::UtcNow.ToString('o'))"
+    ) | Add-Content -LiteralPath $logPath -Encoding UTF8
+
     Write-Host ''
     Write-Host ('--- ' + $Name + ' ---')
     $output | Select-Object -Last 25 | ForEach-Object { Write-Host $_ }
     $status = if ($code -eq 0) { 'PASSED' } else { 'FAILED' }
     Add-Result $Name $status ([int]$code) $watch.Elapsed.TotalSeconds $LogName $Note
+    Write-RunnerTrace "stage_finish name='$Name' status='$status' exitCode=$code"
     return [int]$code
 }
 
@@ -286,24 +319,56 @@ try {
         }
 
         if ($RunShortsProductIntegration) {
-            $required = @($env:VIDEO_TOOL_FFMPEG_PATH, $env:FFMPEG_PATH, $env:FFPROBE_PATH)
-            $ready = $required.Count -eq 3 -and ($required | Where-Object { [string]::IsNullOrWhiteSpace($_) -or -not [IO.Path]::IsPathRooted($_) -or -not (Test-Path -LiteralPath $_) }).Count -eq 0 -and ($env:VIDEO_TOOL_FFMPEG_PATH -eq $env:FFMPEG_PATH)
+            Write-RunnerTrace 'product_integration_requested=true; validating executable paths.'
+            $requiredPaths = [ordered]@{
+                VIDEO_TOOL_FFMPEG_PATH = $env:VIDEO_TOOL_FFMPEG_PATH
+                FFMPEG_PATH = $env:FFMPEG_PATH
+                FFPROBE_PATH = $env:FFPROBE_PATH
+            }
+            $missingPaths = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($entry in $requiredPaths.GetEnumerator()) {
+                $candidate = [string]$entry.Value
+                if ([string]::IsNullOrWhiteSpace($candidate)) {
+                    [void]$missingPaths.Add("$($entry.Key) is empty")
+                    continue
+                }
+                if (-not [IO.Path]::IsPathRooted($candidate)) {
+                    [void]$missingPaths.Add("$($entry.Key) is not an absolute path")
+                    continue
+                }
+                if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+                    [void]$missingPaths.Add("$($entry.Key) does not identify a file")
+                }
+            }
+            if ($env:VIDEO_TOOL_FFMPEG_PATH -ne $env:FFMPEG_PATH) {
+                [void]$missingPaths.Add('VIDEO_TOOL_FFMPEG_PATH and FFMPEG_PATH do not match')
+            }
+            $ready = $missingPaths.Count -eq 0
+            Write-RunnerTrace "product_integration_paths_ready=$ready missing_count=$($missingPaths.Count)"
+
             if (-not $ready) {
-                Add-Blocked 'Shorts product service/media integration' 'node scripts/verify-shorts-product.mjs' 'shorts-product.blocked.log' 'Set matching absolute VIDEO_TOOL_FFMPEG_PATH and FFMPEG_PATH plus absolute FFPROBE_PATH for a drawtext/libx264/AAC-capable FFmpeg build.'
+                $reason = 'Configure absolute FFmpeg/FFprobe executable paths. ' + ($missingPaths -join '; ')
+                Add-Blocked 'Shorts product service/media integration' 'node scripts/verify-shorts-product.mjs' 'shorts-product.blocked.log' $reason
+                Write-RunnerTrace 'product_integration_blocked=true'
             }
             else {
                 $oldTemp = $env:TEMP
                 $oldTmp = $env:TMP
                 $controlledTemp = Join-Path $runDir 'product-temp'
+                Write-RunnerTrace 'creating controlled product integration temp directory.'
                 New-Item -ItemType Directory -Path $controlledTemp -Force | Out-Null
                 try {
                     $env:TEMP = $controlledTemp
                     $env:TMP = $controlledTemp
+                    Write-Host ''
+                    Write-Host 'Starting Shorts product service/media integration...'
+                    Write-RunnerTrace 'launching scripts/verify-shorts-product.mjs.'
                     [void](Invoke-Step 'Shorts product service/media integration' $node @('scripts/verify-shorts-product.mjs') 'shorts-product-integration.log' 'Real local stores/service/export and FFmpeg with deterministic transcript/provider fixtures; no live ASR or model quality claim.')
                 }
                 finally {
                     $env:TEMP = $oldTemp
                     $env:TMP = $oldTmp
+                    Write-RunnerTrace 'restored TEMP and TMP after product integration.'
                 }
             }
         }
@@ -312,8 +377,24 @@ try {
         }
     }
 }
-finally { Pop-Location }
+catch {
+    $runnerError = $_
+    $runnerErrorText = ($_ | Format-List * -Force | Out-String)
+    try {
+        $runnerErrorText | Set-Content -LiteralPath (Join-Path $runDir 'runner-orchestration.error.log') -Encoding UTF8
+        Write-RunnerTrace ('orchestration_error=' + $runnerError.Exception.Message)
+    }
+    catch {
+        Write-Host ('RUNNER_ERROR_LOG_WRITE_FAILED=' + $_.Exception.Message)
+    }
+    Write-Host ('RUNNER_ORCHESTRATION_ERROR=' + $runnerError.Exception.Message)
+    Add-Result 'Runner orchestration' 'FAILED' 1 0 'runner-orchestration.error.log' $runnerError.Exception.Message
+}
+finally {
+    Pop-Location
+}
 
+Write-RunnerTrace 'execution_phase_finished; generating summary.';
 $finished = [DateTime]::UtcNow
 $failed = @($stages | Where-Object { $_.status -eq 'FAILED' }).Count
 $blocked = @($stages | Where-Object { $_.status -eq 'BLOCKED' }).Count
@@ -343,6 +424,7 @@ $summary = [ordered]@{
     )
 }
 $summary | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Encoding UTF8
+Write-RunnerTrace "summary_json_written=true overall='$overall' stages=$($stages.Count)"
 
 $md = New-Object 'System.Collections.Generic.List[string]'
 [void]$md.Add('# OpenScene validation report')
@@ -378,6 +460,7 @@ foreach ($stage in $stages) {
 foreach ($note in $summary.notes) { [void]$md.Add('- ' + $note) }
 foreach ($stage in $stages) { if ($stage.note) { [void]$md.Add('- **' + $stage.name + ':** ' + $stage.note) } }
 $md | Set-Content -LiteralPath (Join-Path $runDir 'summary.md') -Encoding UTF8
+Write-RunnerTrace 'summary_markdown_written=true'
 
 $archive = Join-Path $runDir 'validation-evidence.zip'
 try {

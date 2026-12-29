@@ -523,7 +523,7 @@ try {
     [void]$md.Add('| Stage | Status | Exit | Duration | Log |')
     [void]$md.Add('|---|---:|---:|---:|---|')
     foreach ($stage in $stages) {
-        $logLink = if ($stage['log']) { "[$($stage['log])]($($stage['log']))" } else { '-' }
+        $logLink = if ($stage['log']) { "[$($stage['log'])]($($stage['log']))" } else { '-' }
         [void]$md.Add("| $($stage['name']) | **$($stage['status'])** | $($stage['exitCode']) | $($stage['durationSeconds'])s | $logLink |")
     }
     [void]$md.Add('')

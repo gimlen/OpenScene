@@ -31,6 +31,7 @@ The editing flow is natural-language requests â†’ precise Timeline refinement â†
 
 - [Canvas-to-export verification](canvas-export-verification.md): recorded execution and acceptance checks.
 - [Linux media-analysis environment](media-analysis-environment.md): media tools, full-suite checks and Windows integration.
+- [Local validation runner](local-validation-runner.md): reusable PowerShell profiles, reports and safe artifact cleanup.
 - [Menu and bridge analysis](rea-editor-evidence.md): optional analysis of OpenScene's own build.
 
 Test records describe their named revision and environment. Device tests, model conversations and static analysis have separate verification scopes.

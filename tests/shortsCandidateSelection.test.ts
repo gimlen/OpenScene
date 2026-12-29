@@ -194,6 +194,11 @@ describe('evidence-grounded shorts selection', () => {
     const russian = scoreShortsCandidateStructure('Пишите в комментариях. Спасибо за просмотр. Подпишитесь на канал.');
     expect(russian.outroPenalty).toBeLessThan(0);
     expect(russian.flags).toContain('possible-outro');
+    expect(scoreShortsCandidateStructure('Подписаться стоит каждому.').outroPenalty).toBeLessThan(0);
+
+    const plainSentence = scoreShortsCandidateStructure('The result matters because this process is complete');
+    const punctuatedSentence = scoreShortsCandidateStructure('The result matters because this process is complete.');
+    expect(punctuatedSentence.completenessScore).toBeGreaterThan(plainSentence.completenessScore);
 
     const continuation = scoreShortsCandidateStructure('это произошло потому что');
     expect(continuation.boundaryScore).toBeLessThan(0);

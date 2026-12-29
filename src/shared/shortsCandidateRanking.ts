@@ -115,7 +115,7 @@ export function scoreShortsCandidateStructure(text: string): ShortsCandidateStru
   } else {
     const subscriptionIndex = words.findIndex(word =>
       word === 'subscribe' || word === 'subscribed' || word.startsWith('subscrib') ||
-      word.startsWith('подпиш') || word.startsWith('подписыва')
+      word.startsWith('подпис')
     );
     if (subscriptionIndex >= 0) {
       outroPenalty = subscriptionIndex / Math.max(1, words.length) >= 0.55 ? -0.45 : -0.2;
@@ -128,7 +128,7 @@ export function scoreShortsCandidateStructure(text: string): ShortsCandidateStru
   else if (words.length >= 10) completenessScore += 0.2;
   else completenessScore += 0.05;
   completenessScore += terminal ? 0.2 : -0.15;
-  if ((normalizedText.match(/[.!?…]/gu) ?? []).length >= 2) completenessScore += 0.1;
+  if ((text.match(/[.!?…]/gu) ?? []).length >= 2) completenessScore += 0.1;
   completenessScore = clamp(completenessScore, -1, 1);
 
   const flags: ShortsStructuralFlag[] = [];

@@ -29,7 +29,10 @@ describe('pinned ffmpeg-skill integration', () => {
     expect(Object.keys(manifest.files).length).toBeGreaterThan(60);
     for (const [path, expected] of Object.entries(manifest.files)) {
       expect(path).not.toMatch(/^\/|\.\./);
-      expect(createHash('sha256').update(readFileSync(resolve(root, path))).digest('hex'), path).toBe(expected);
+      // Git may check out text files with CRLF on Windows; compare the pinned
+      // upstream content independently of the local line-ending convention.
+      const content = readFileSync(resolve(root, path), 'utf8').replace(/\r\n/g, '\n');
+      expect(createHash('sha256').update(content, 'utf8').digest('hex'), path).toBe(expected);
     }
     expect(readFileSync(resolve(root, 'LICENSE'), 'utf8')).toContain('Copyright (c) 2026 kajisho5');
     expect(read('THIRD_PARTY_NOTICES.md')).toContain('kajisho5/ffmpeg-skill');

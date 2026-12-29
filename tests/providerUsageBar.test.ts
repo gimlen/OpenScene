@@ -65,7 +65,7 @@ it('opens the usage panel, switches density and opens provider accounts', async 
   expect(document.body.querySelector('#provider-usage-panel')).toBeNull();
 });
 
-it('opens detailed usage by clicking the CLI percentage in the status bar', async () => {
+it('opens detailed usage from the provider metrics control in the status bar', async () => {
   setLanguage('en');
   state.connected = false;
   bridge(async () => ({ ok: true, value: { codex: null,
@@ -73,8 +73,9 @@ it('opens detailed usage by clicking the CLI percentage in the status bar', asyn
     recentRequests: { 'local-cli:claude-code': { totalTokens: 1200, reportedAt: Date.now() } }
   } }));
   await act(async () => root.render(createElement(ProviderUsageBar)));
-  const percentage = [...host.querySelectorAll('.provider-usage-bar__window span')].find(node => node.textContent === '28.4%') as HTMLElement;
-  await act(async () => percentage.click());
+  const trigger = host.querySelector<HTMLButtonElement>('.provider-usage-bar__providers');
+  expect(trigger).not.toBeNull();
+  await act(async () => trigger?.click());
   const panel = document.body.querySelector('#provider-usage-panel');
   expect(panel?.textContent).toContain('Antigravity CLI');
   expect(panel?.textContent).toContain('Claude Code');

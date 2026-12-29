@@ -63,7 +63,13 @@ function Invoke-Step([string]$Name, [string]$Executable, [string[]]$Arguments, [
     ) | Set-Content -LiteralPath $logPath -Encoding UTF8
     Write-RunnerTrace "stage_start name='$Name' executable='$Executable'"
 
+    $previousErrorActionPreference = $ErrorActionPreference
     try {
+        # Native tools may write normal diagnostics or progress to stderr. With
+        # ErrorActionPreference=Stop, PowerShell can promote that stream to a
+        # terminating NativeCommandError before the process exit code is captured.
+        # Keep invocation errors non-terminating while still capturing both streams.
+        $ErrorActionPreference = 'Continue'
         $output = @(& $Executable @Arguments 2>&1 | ForEach-Object { $_.ToString() })
         $code = $LASTEXITCODE
         if ($null -eq $code) { $code = 0 }
@@ -73,7 +79,10 @@ function Invoke-Step([string]$Name, [string]$Executable, [string[]]$Arguments, [
         $output += ($_ | Format-List * -Force | Out-String)
         $code = 127
     }
-    finally { $watch.Stop() }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+        $watch.Stop()
+    }
 
     if ($output.Count -gt 0) {
         $output | Add-Content -LiteralPath $logPath -Encoding UTF8

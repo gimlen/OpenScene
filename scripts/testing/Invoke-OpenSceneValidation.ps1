@@ -429,7 +429,7 @@ try {
         head = $head
         environment = $environment
         preflight = $preflight
-        stages = @($stages)
+        stages = $stages.ToArray()
         artifactDirectory = $runDir
         notes = @(
             'Synthetic media checks validate the independent FFmpeg harness, not the application Shorts workflow.',
@@ -477,7 +477,7 @@ catch {
         head = $head
         environment = $environment
         preflight = $preflight
-        stages = @($stages)
+        stages = $stages.ToArray()
         artifactDirectory = $runDir
         reportGenerationError = $reportGenerationError.Exception.Message
         notes = @('The primary JSON report generation failed. See runner-report.error.log and runner-trace.log.')
@@ -545,7 +545,7 @@ catch {
     Add-Result 'Markdown report generation' 'FAILED' 1 0 'runner-markdown.error.log' $markdownError.Exception.Message
     $overall = 'FAILED'
     $summary.status = 'FAILED'
-    $summary.stages = @($stages)
+    $summary.stages = $stages.ToArray()
     try {
         ConvertTo-Json -InputObject $summary -Depth 10 | Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Encoding UTF8
     }
@@ -567,7 +567,7 @@ catch {
     Add-Result 'Evidence archive' 'FAILED' 1 0 'runner-archive.error.log' $archiveError.Exception.Message
     $overall = 'FAILED'
     $summary.status = $overall
-    $summary.stages = @($stages)
+    $summary.stages = $stages.ToArray()
     try {
         ConvertTo-Json -InputObject $summary -Depth 10 | Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Encoding UTF8
     }

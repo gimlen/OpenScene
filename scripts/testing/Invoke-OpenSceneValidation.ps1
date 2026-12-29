@@ -394,73 +394,163 @@ finally {
     Pop-Location
 }
 
-Write-RunnerTrace 'execution_phase_finished; generating summary.';
+Write-RunnerTrace 'execution_phase_finished; generating summary.'
+$reportGenerationError = $null
 $finished = [DateTime]::UtcNow
-$failed = @($stages | Where-Object { $_.status -eq 'FAILED' }).Count
-$blocked = @($stages | Where-Object { $_.status -eq 'BLOCKED' }).Count
-$overall = if ($failed -gt 0) { 'FAILED' } elseif ($blocked -gt 0) { 'BLOCKED' } else { 'PASSED' }
+$failed = 0
+$blocked = 0
+$overall = 'FAILED'
+$summary = $null
 
-$summary = [ordered]@{
-    schemaVersion = 1
-    runId = $runId
-    profile = $Profile
-    status = $overall
-    startedAtUtc = $started.ToString('o')
-    finishedAtUtc = $finished.ToString('o')
-    durationSeconds = [Math]::Round(($finished - $started).TotalSeconds, 2)
-    repository = 'gimlen/OpenScene'
-    repositoryRoot = $root
-    branch = $branch
-    head = $head
-    environment = $environment
-    preflight = $preflight
-    stages = @($stages)
-    artifactDirectory = $runDir
-    notes = @(
-        'Synthetic media checks validate the independent FFmpeg harness, not the application Shorts workflow.',
-        'The Full profile bypasses npm pretest/prebuild/postbuild hooks; use the CI profile to exercise standard lifecycle scripts.',
-        'Shorts product integration uses deterministic transcript/provider fixtures; it does not measure live Whisper or model quality.',
-        'All screenshots, traces, media fixtures and logs belong under this run directory. The artifacts/validation tree is Git-ignored.'
-    )
+try {
+    Write-RunnerTrace 'report_step=count_failed_begin'
+    $failed = @($stages | Where-Object { $_['status'] -eq 'FAILED' }).Count
+    Write-RunnerTrace "report_step=count_failed_end value=$failed"
+
+    Write-RunnerTrace 'report_step=count_blocked_begin'
+    $blocked = @($stages | Where-Object { $_['status'] -eq 'BLOCKED' }).Count
+    Write-RunnerTrace "report_step=count_blocked_end value=$blocked"
+
+    $overall = if ($failed -gt 0) { 'FAILED' } elseif ($blocked -gt 0) { 'BLOCKED' } else { 'PASSED' }
+    Write-RunnerTrace "report_step=overall_status_end value='$overall'"
+
+    Write-RunnerTrace 'report_step=summary_object_begin'
+    $summary = [ordered]@{
+        schemaVersion = 1
+        runId = $runId
+        profile = $Profile
+        status = $overall
+        startedAtUtc = $started.ToString('o')
+        finishedAtUtc = $finished.ToString('o')
+        durationSeconds = [Math]::Round(($finished - $started).TotalSeconds, 2)
+        repository = 'gimlen/OpenScene'
+        repositoryRoot = $root
+        branch = $branch
+        head = $head
+        environment = $environment
+        preflight = $preflight
+        stages = @($stages)
+        artifactDirectory = $runDir
+        notes = @(
+            'Synthetic media checks validate the independent FFmpeg harness, not the application Shorts workflow.',
+            'The Full profile bypasses npm pretest/prebuild/postbuild hooks; use the CI profile to exercise standard lifecycle scripts.',
+            'Shorts product integration uses deterministic transcript/provider fixtures; it does not measure live Whisper or model quality.',
+            'All screenshots, traces, media fixtures and logs belong under this run directory. The artifacts/validation tree is Git-ignored.'
+        )
+    }
+    Write-RunnerTrace 'report_step=summary_object_end'
+
+    Write-RunnerTrace 'report_step=json_convert_begin'
+    $summaryJson = ConvertTo-Json -InputObject $summary -Depth 10
+    Write-RunnerTrace "report_step=json_convert_end chars=$($summaryJson.Length)"
+
+    Write-RunnerTrace 'report_step=json_write_begin'
+    Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Value $summaryJson -Encoding UTF8
+    Write-RunnerTrace 'summary_json_written=true'
 }
-$summary | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Encoding UTF8
-Write-RunnerTrace "summary_json_written=true overall='$overall' stages=$($stages.Count)"
+catch {
+    $reportGenerationError = $_
+    $reportErrorText = ($_ | Format-List * -Force | Out-String)
+    try {
+        $reportErrorText | Set-Content -LiteralPath (Join-Path $runDir 'runner-report.error.log') -Encoding UTF8
+        Write-RunnerTrace ('report_generation_error=' + $reportGenerationError.Exception.Message)
+    }
+    catch {
+        Write-Host ('RUNNER_REPORT_ERROR_LOG_WRITE_FAILED=' + $_.Exception.Message)
+    }
+
+    Write-Host ('RUNNER_REPORT_GENERATION_ERROR=' + $reportGenerationError.Exception.Message)
+    Add-Result 'JSON report generation' 'FAILED' 1 0 'runner-report.error.log' $reportGenerationError.Exception.Message
+    $overall = 'FAILED'
+    $finished = [DateTime]::UtcNow
+    $summary = [ordered]@{
+        schemaVersion = 1
+        runId = $runId
+        profile = $Profile
+        status = 'FAILED'
+        startedAtUtc = $started.ToString('o')
+        finishedAtUtc = $finished.ToString('o')
+        durationSeconds = [Math]::Round(($finished - $started).TotalSeconds, 2)
+        repository = 'gimlen/OpenScene'
+        repositoryRoot = $root
+        branch = $branch
+        head = $head
+        environment = $environment
+        preflight = $preflight
+        stages = @($stages)
+        artifactDirectory = $runDir
+        reportGenerationError = $reportGenerationError.Exception.Message
+        notes = @('The primary JSON report generation failed. See runner-report.error.log and runner-trace.log.')
+    }
+    try {
+        $fallbackJson = ConvertTo-Json -InputObject $summary -Depth 10
+        Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Value $fallbackJson -Encoding UTF8
+        Write-RunnerTrace 'fallback_summary_json_written=true'
+    }
+    catch {
+        Write-Host ('RUNNER_FALLBACK_JSON_WRITE_FAILED=' + $_.Exception.Message)
+        try {
+            $_ | Format-List * -Force | Out-String | Set-Content -LiteralPath (Join-Path $runDir 'runner-fallback-json.error.log') -Encoding UTF8
+        }
+        catch { Write-Host ('RUNNER_FALLBACK_ERROR_LOG_WRITE_FAILED=' + $_.Exception.Message) }
+    }
+}
 
 $md = New-Object 'System.Collections.Generic.List[string]'
-[void]$md.Add('# OpenScene validation report')
-[void]$md.Add('')
-[void]$md.Add(('- Status: **{0}**' -f $overall))
-[void]$md.Add(('- Profile: {0}' -f $Profile))
-[void]$md.Add(('- Run ID: {0}' -f $runId))
-[void]$md.Add(('- Branch: {0}' -f $branch))
-[void]$md.Add(('- HEAD: {0}' -f $head))
-[void]$md.Add(('- Duration: {0}s' -f $summary.durationSeconds))
-[void]$md.Add('')
-[void]$md.Add('## Environment')
-[void]$md.Add('')
-[void]$md.Add(('- PowerShell: {0} ({1})' -f $environment.powershell, $environment.powershellEdition))
-[void]$md.Add(('- OS: {0}' -f $environment.operatingSystem))
-[void]$md.Add(('- Node: {0}' -f $environment.node))
-[void]$md.Add(('- npm: {0}' -f $environment.npm))
-[void]$md.Add(('- FFmpeg: {0}' -f $environment.ffmpegVersion))
-[void]$md.Add(('- FFprobe available: {0}' -f $environment.ffprobeAvailable))
-[void]$md.Add(('- ARM64 libcpmt.lib: {0}' -f $environment.arm64LibcpmtAvailable))
-[void]$md.Add('')
-[void]$md.Add('## Stages')
-[void]$md.Add('')
-[void]$md.Add('| Stage | Status | Exit | Duration | Log |')
-[void]$md.Add('|---|---:|---:|---:|---|')
-foreach ($stage in $stages) {
-    $logLink = if ($stage.log) { "[$($stage.log)]($($stage.log))" } else { '-' }
-    [void]$md.Add("| $($stage.name) | **$($stage.status)** | $($stage.exitCode) | $($stage.durationSeconds)s | $logLink |")
+try {
+    Write-RunnerTrace 'report_step=markdown_build_begin'
+    [void]$md.Add('# OpenScene validation report')
+    [void]$md.Add('')
+    [void]$md.Add(('- Status: **{0}**' -f $overall))
+    [void]$md.Add(('- Profile: {0}' -f $Profile))
+    [void]$md.Add(('- Run ID: {0}' -f $runId))
+    [void]$md.Add(('- Branch: {0}' -f $branch))
+    [void]$md.Add(('- HEAD: {0}' -f $head))
+    [void]$md.Add(('- Duration: {0}s' -f $summary.durationSeconds))
+    [void]$md.Add('')
+    [void]$md.Add('## Environment')
+    [void]$md.Add('')
+    [void]$md.Add(('- PowerShell: {0} ({1})' -f $environment.powershell, $environment.powershellEdition))
+    [void]$md.Add(('- OS: {0}' -f $environment.operatingSystem))
+    [void]$md.Add(('- Node: {0}' -f $environment.node))
+    [void]$md.Add(('- npm: {0}' -f $environment.npm))
+    [void]$md.Add(('- FFmpeg: {0}' -f $environment.ffmpegVersion))
+    [void]$md.Add(('- FFprobe available: {0}' -f $environment.ffprobeAvailable))
+    [void]$md.Add(('- ARM64 libcpmt.lib: {0}' -f $environment.arm64LibcpmtAvailable))
+    [void]$md.Add('')
+    [void]$md.Add('## Stages')
+    [void]$md.Add('')
+    [void]$md.Add('| Stage | Status | Exit | Duration | Log |')
+    [void]$md.Add('|---|---:|---:|---:|---|')
+    foreach ($stage in $stages) {
+        $logLink = if ($stage['log']) { "[$($stage['log])]($($stage['log']))" } else { '-' }
+        [void]$md.Add("| $($stage['name']) | **$($stage['status'])** | $($stage['exitCode']) | $($stage['durationSeconds'])s | $logLink |")
+    }
+    [void]$md.Add('')
+    [void]$md.Add('## Notes')
+    [void]$md.Add('')
+    foreach ($note in $summary.notes) { [void]$md.Add('- ' + $note) }
+    foreach ($stage in $stages) { if ($stage['note']) { [void]$md.Add('- **' + $stage['name'] + ':** ' + $stage['note']) } }
+    Set-Content -LiteralPath (Join-Path $runDir 'summary.md') -Value $md -Encoding UTF8
+    Write-RunnerTrace 'summary_markdown_written=true'
 }
-[void]$md.Add('')
-[void]$md.Add('## Notes')
-[void]$md.Add('')
-foreach ($note in $summary.notes) { [void]$md.Add('- ' + $note) }
-foreach ($stage in $stages) { if ($stage.note) { [void]$md.Add('- **' + $stage.name + ':** ' + $stage.note) } }
-$md | Set-Content -LiteralPath (Join-Path $runDir 'summary.md') -Encoding UTF8
-Write-RunnerTrace 'summary_markdown_written=true'
+catch {
+    $markdownError = $_
+    try {
+        ($_ | Format-List * -Force | Out-String) | Set-Content -LiteralPath (Join-Path $runDir 'runner-markdown.error.log') -Encoding UTF8
+        Write-RunnerTrace ('markdown_generation_error=' + $markdownError.Exception.Message)
+    }
+    catch { Write-Host ('RUNNER_MARKDOWN_ERROR_LOG_WRITE_FAILED=' + $_.Exception.Message) }
+    Write-Host ('RUNNER_MARKDOWN_GENERATION_ERROR=' + $markdownError.Exception.Message)
+    Add-Result 'Markdown report generation' 'FAILED' 1 0 'runner-markdown.error.log' $markdownError.Exception.Message
+    $overall = 'FAILED'
+    $summary.status = 'FAILED'
+    $summary.stages = @($stages)
+    try {
+        ConvertTo-Json -InputObject $summary -Depth 10 | Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Encoding UTF8
+    }
+    catch { Write-Host ('RUNNER_STATUS_JSON_REFRESH_FAILED=' + $_.Exception.Message) }
+}
 
 $archive = Join-Path $runDir 'validation-evidence.zip'
 try {
@@ -468,22 +558,32 @@ try {
     if ($items.Count -gt 0) { Compress-Archive -LiteralPath $items.FullName -DestinationPath $archive -CompressionLevel Optimal -Force }
 }
 catch {
-    Add-Result 'Evidence archive' 'FAILED' 1 0 '' $_.Exception.Message
+    $archiveError = $_
+    try {
+        ($_ | Format-List * -Force | Out-String) | Set-Content -LiteralPath (Join-Path $runDir 'runner-archive.error.log') -Encoding UTF8
+        Write-RunnerTrace ('archive_generation_error=' + $archiveError.Exception.Message)
+    }
+    catch { Write-Host ('RUNNER_ARCHIVE_ERROR_LOG_WRITE_FAILED=' + $_.Exception.Message) }
+    Add-Result 'Evidence archive' 'FAILED' 1 0 'runner-archive.error.log' $archiveError.Exception.Message
     $overall = 'FAILED'
     $summary.status = $overall
     $summary.stages = @($stages)
-    $summary | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Encoding UTF8
+    try {
+        ConvertTo-Json -InputObject $summary -Depth 10 | Set-Content -LiteralPath (Join-Path $runDir 'summary.json') -Encoding UTF8
+    }
+    catch { Write-Host ('RUNNER_ARCHIVE_STATUS_JSON_REFRESH_FAILED=' + $_.Exception.Message) }
 }
 
 Write-Host ''
 Write-Host ('OPENSCENE_VALIDATION_STATUS=' + $overall)
 Write-Host ('OPENSCENE_VALIDATION_REPORT=' + (Join-Path $runDir 'summary.md'))
 if (Test-Path -LiteralPath $archive) { Write-Host ('OPENSCENE_VALIDATION_ARCHIVE=' + $archive) }
-Write-Host ('Passed: ' + @($stages | Where-Object { $_.status -eq 'PASSED' }).Count)
-Write-Host ('Failed: ' + @($stages | Where-Object { $_.status -eq 'FAILED' }).Count)
-Write-Host ('Blocked: ' + @($stages | Where-Object { $_.status -eq 'BLOCKED' }).Count)
-Write-Host ('Skipped: ' + @($stages | Where-Object { $_.status -eq 'SKIPPED' }).Count)
+Write-Host ('Passed: ' + @($stages | Where-Object { $_['status'] -eq 'PASSED' }).Count)
+Write-Host ('Failed: ' + @($stages | Where-Object { $_['status'] -eq 'FAILED' }).Count)
+Write-Host ('Blocked: ' + @($stages | Where-Object { $_['status'] -eq 'BLOCKED' }).Count)
+Write-Host ('Skipped: ' + @($stages | Where-Object { $_['status'] -eq 'SKIPPED' }).Count)
 
+Write-RunnerTrace "runner_finished overall='$overall'"
 if ($overall -eq 'FAILED') { exit 1 }
 if ($overall -eq 'BLOCKED') { exit 2 }
 exit 0

@@ -35,3 +35,6 @@ ffmpeg-*.log
 # once; ignoring them is how that stops happening.
 .build/
 *.xcuserdatad
+
+# Ephemeral local validation reports, media fixtures, screenshots and traces.
+/artifacts/validation/

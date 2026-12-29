@@ -17,6 +17,8 @@ The editing flow is natural-language requests â†’ precise Timeline refinement â†
 
 ## Developing
 
+- [PolyMod Shorts ranking adaptation](polymod-short-ranking-adaptation.md): adapted reranking behavior, deferred E5 integration, and local-model constraints.
+
 - [Editor design](../DESIGN.md): interaction and processing semantics.
 - [Shared project architecture](architecture/editor-project.md): timeline, graph and platform ownership.
 - [Agent capabilities and boundaries](hybrid-ai-editor-direction.md): discovery, atomic edits and multimodal evidence.

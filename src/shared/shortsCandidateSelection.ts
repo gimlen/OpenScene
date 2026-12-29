@@ -86,12 +86,8 @@ export async function selectShortsCandidates(
     // Include all intervening evidence in the fingerprint; different IDs for a repeated spoken passage still deduplicate.
     const span = [...evidence.values()].filter(item => item.kind === first.kind && item.index >= first.index && item.index <= last.index);
     const signature = span.map(item => item.content).join(' ').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, '');
-    const duplicate = signatures.has(signature) || candidates.some(candidate => {
-      const overlap = Math.max(0, Math.min(candidate.endMs, last.endMs) - Math.max(candidate.startMs, first.startMs));
-      return overlap / Math.min(candidate.endMs - candidate.startMs, duration) > 0.5;
-    });
+    const duplicate = signatures.has(signature);
     if (duplicate) { warnings.push('Omitted a repeated or overlapping candidate.'); continue; }
-    if (candidates.length >= count) continue;
     signatures.add(signature);
     candidates.push({ id: `shorts:${candidates.length + 1}:${first.id}:${last.id}`, startMs: first.startMs, endMs: last.endMs,
       reason: proposal.reason.trim(), evidenceIds: [...proposal.evidenceIds], context: { completeThought: true, notes: proposal.context.notes } });
@@ -101,5 +97,18 @@ export async function selectShortsCandidates(
   const rankedCandidates = rankShortsCandidates(candidates.map((candidate, index) => ({
     candidate, text: candidateTexts[index] ?? ''
   })));
-  return { status: rankedCandidates.length < count ? 'insufficient-evidence' : 'completed', candidates: rankedCandidates, warnings };
+  const selectedCandidates: (typeof rankedCandidates[number])[] = [];
+  for (const candidate of rankedCandidates) {
+    const overlapsSelected = selectedCandidates.some(selected => {
+      const overlap = Math.max(0, Math.min(selected.endMs, candidate.endMs) - Math.max(selected.startMs, candidate.startMs));
+      return overlap / Math.min(selected.endMs - selected.startMs, candidate.endMs - candidate.startMs) > 0.5;
+    });
+    if (overlapsSelected) {
+      warnings.push('Omitted a repeated or overlapping candidate.');
+      continue;
+    }
+    selectedCandidates.push(candidate);
+    if (selectedCandidates.length >= count) break;
+  }
+  return { status: selectedCandidates.length < count ? 'insufficient-evidence' : 'completed', candidates: selectedCandidates, warnings };
 }

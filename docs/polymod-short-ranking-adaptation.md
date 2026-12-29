@@ -26,8 +26,10 @@ project/workspace.
 - Candidates are reordered by those signals, with the original model order as
   the final tie-breaker. CTA penalty is considered first, then boundary quality,
   then the completeness proxy.
-- Structural flags are advisory only. No candidate is removed, no timestamp is
-  generated or moved, and exact source evidence IDs/ranges remain unchanged.
+- Structural flags are advisory only: they never reject a candidate on their own.
+  The existing requested-count limit is applied as top-K after structural ranking
+  and temporal de-duplication. No timestamp is generated or moved, and exact
+  source evidence IDs/ranges remain unchanged.
 - Ranking metadata is optional on the shared candidate type so saved jobs created
   before this change remain readable.
 

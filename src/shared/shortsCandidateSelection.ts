@@ -1,5 +1,6 @@
 import type { SubtitleCue } from './narrationPlan';
 import { hasAllowedKeys, isPlainRecord } from './timelineValidationPrimitives';
+import { rankShortsCandidates, type ShortsCandidateRanking } from './shortsCandidateRanking';
 
 export type ShortsSelectionInput = {
   sourceAssetId: string;
@@ -15,6 +16,8 @@ export type ShortsSelectionInput = {
 export type ShortsCandidate = {
   id: string; startMs: number; endMs: number; reason: string; evidenceIds: readonly string[];
   context: { completeThought: boolean; notes: string };
+  /** Optional for compatibility with jobs saved before structural reranking. */
+  ranking?: ShortsCandidateRanking;
 };
 export type ShortsSelectionResult = {
   status: 'completed' | 'insufficient-evidence'; candidates: readonly ShortsCandidate[]; warnings: readonly string[];
@@ -64,7 +67,7 @@ export async function selectShortsCandidates(
   } finally { signal.removeEventListener('abort', onAbort); }
   checkAbort(signal);
   if (!isPlainRecord(response) || !hasAllowedKeys(response, ['candidates']) || !Array.isArray(response.candidates) || response.candidates.length > 100) fail('malformed provider response.');
-  const candidates: ShortsCandidate[] = [], warnings: string[] = [];
+  const candidates: ShortsCandidate[] = [], candidateTexts: string[] = [], warnings: string[] = [];
   const signatures = new Set<string>();
   for (const proposal of response.candidates) {
     if (!isPlainRecord(proposal) || !hasAllowedKeys(proposal, ['firstEvidenceId', 'lastEvidenceId', 'reason', 'evidenceIds', 'context']) ||
@@ -92,7 +95,11 @@ export async function selectShortsCandidates(
     signatures.add(signature);
     candidates.push({ id: `shorts:${candidates.length + 1}:${first.id}:${last.id}`, startMs: first.startMs, endMs: last.endMs,
       reason: proposal.reason.trim(), evidenceIds: [...proposal.evidenceIds], context: { completeThought: true, notes: proposal.context.notes } });
+    candidateTexts.push(span.map(item => item.content).join(' '));
   }
   checkAbort(signal);
-  return { status: candidates.length < count ? 'insufficient-evidence' : 'completed', candidates, warnings };
+  const rankedCandidates = rankShortsCandidates(candidates.map((candidate, index) => ({
+    candidate, text: candidateTexts[index] ?? ''
+  })));
+  return { status: rankedCandidates.length < count ? 'insufficient-evidence' : 'completed', candidates: rankedCandidates, warnings };
 }

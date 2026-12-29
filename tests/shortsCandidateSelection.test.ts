@@ -4,6 +4,7 @@ import { createAgentChatModel, AgentChatModelConfigurationError } from '../src/m
 import type { AgentChatModelHandle } from '../src/main/agentChatGraph';
 import { AIMessage } from '@langchain/core/messages';
 import { selectShortsCandidates, type ShortsSelectionInput } from '../src/shared/shortsCandidateSelection';
+import { scoreShortsCandidateStructure } from '../src/shared/shortsCandidateRanking';
 import { createShortsCandidateProvider } from '../src/main/shortsCandidateProvider';
 
 // Fixed source fixture: setup/conclusion, repeated passage, and an independent scene.
@@ -157,6 +158,49 @@ describe('evidence-grounded shorts selection', () => {
       expect(sockets.size).toBe(0);
     } finally { server.closeAllConnections(); server.close(); }
   }, 5000);
+
+  it('locally reranks model proposals with structural signals without changing source ranges', async () => {
+    const input: ShortsSelectionInput = {
+      sourceAssetId: 'ranking-source',
+      sourceDurationMs: 90000,
+      requestedCount: 2,
+      minDurationMs: 10000,
+      maxDurationMs: 60000,
+      transcript: [
+        { id: 'cta-first', startMs: 0, endMs: 7000, text: 'This is the final result from the process.' },
+        { id: 'cta-last', startMs: 7000, endMs: 15000, text: 'Thanks for watching. Please subscribe to the channel.' },
+        { id: 'good-first', startMs: 30000, endMs: 37000, text: 'The key point is that the setup matters before the final step.' },
+        { id: 'good-last', startMs: 37000, endMs: 45000, text: 'That is why this method works, even when the first attempt fails.' }
+      ],
+      sceneClues: []
+    };
+    const result = await selectShortsCandidates(input, async () => ({
+      candidates: [proposal('cta-first', 'cta-last'), proposal('good-first', 'good-last')]
+    }), signal());
+
+    expect(result.candidates.map(candidate => [candidate.startMs, candidate.endMs])).toEqual([
+      [30000, 45000], [0, 15000]
+    ]);
+    expect(result.candidates.map(candidate => candidate.ranking?.modelRank)).toEqual([2, 1]);
+    expect(result.candidates.map(candidate => candidate.ranking?.rank)).toEqual([1, 2]);
+    expect(result.candidates[1]?.ranking?.structure.flags).toContain('possible-outro');
+    expect(input.transcript.map(cue => [cue.startMs, cue.endMs])).toEqual([
+      [0, 7000], [7000, 15000], [30000, 37000], [37000, 45000]
+    ]);
+  });
+  it('recognizes Russian closing calls to action and avoids penalizing capitalized sentence starts', () => {
+    const russian = scoreShortsCandidateStructure('Пишите в комментариях. Спасибо за просмотр. Подпишитесь на канал.');
+    expect(russian.outroPenalty).toBeLessThan(0);
+    expect(russian.flags).toContain('possible-outro');
+
+    const continuation = scoreShortsCandidateStructure('это произошло потому что');
+    expect(continuation.boundaryScore).toBeLessThan(0);
+    expect(continuation.flags).toContain('possible-open-boundary');
+
+    const sentenceStart = scoreShortsCandidateStructure('But the result is clear.');
+    expect(sentenceStart.boundaryScore).toBeGreaterThan(0);
+    expect(sentenceStart.flags).not.toContain('possible-open-boundary');
+  });
   it('respects configurable short fixtures without expanding into invented source time', async () => {
     const input = { ...fixture, minDurationMs: 500, maxDurationMs: 1000, transcript: [{ id: 'tiny', startMs: 250, endMs: 1000, text: 'A complete short thought.' }] };
     const result = await selectShortsCandidates(input, async () => ({ candidates: [proposal('tiny', 'tiny')] }), signal());
